@@ -14,6 +14,17 @@
 
 我負責第 3 號手機感測資料的錄製與提交。可查看[原始提交](https://github.com/yutao33003/Smartphone_control_bulb/commit/b4bacdccf37b79e1a5ffa43238006bdadeb8395a)與三份 CSV：[朝下](rawdata3_0.csv)、[朝上](rawdata3_1.csv)、[其他姿態](rawdata3_2.csv)。
 
+以上三份 CSV 共 1,800 筆感測紀錄，朝下 653 筆、朝上 538 筆、其他姿態 609 筆。下方[七種方法比較與混淆矩陣](#benchmark)使用三位組員的資料，另附[離線檢查方式](#checks)。
+
+<details>
+<summary>English overview</summary>
+
+This three-person course project uses six-axis phone motion data and a calibrated SVM to control a virtual light through IoTtalk. Two consecutive confident face-up or face-down predictions switch the light on or off. Uncertain and intermediate poses leave it unchanged.
+
+I recorded and submitted the three participant 3 CSV files linked above. The offline rerun below used all nine public files. It evaluated later time windows from the same recordings, so it does not measure performance on unseen phones.
+
+</details>
+
 初次嘗試可從[第 3 節](#step-3)的離線模擬開始。有手機與 IoTtalk 環境時，再依[第 4 節](#step-4)檢查六軸輸入。
 
 ---
@@ -365,6 +376,48 @@ python datapreprocessing.py --method G
 
 **為什麼要標準化：**加速度約 ±10，陀螺儀約 ±500。不標準化的話，SVM 幾乎只看陀螺儀。
 
+<a id="benchmark"></a>
+
+### 6-4 三人資料重跑結果
+
+**哪一種方法值得先試？** 這次自動選出 A。它在 614 個測試視窗裡判對 597 個，與 B 的差距只有 1 個視窗。D 的準確率也很接近，但它保留的測試時間較少。實際選用時，要一起看分類表現和能做出判斷的時間比例。
+
+在乾淨目錄中只放本專案程式與第 1、2、3 號各三份原始 CSV，依序執行 `python datapreprocessing.py` 和 `python train.py`。每段錄製依時間切分，前 70% 訓練、後 30% 測試。以下為本次離線重跑，與第 4 節引用的兩人實驗分開計算。
+
+| 方法 | 訓練視窗 | 測試視窗 | 準確率 | Macro F1 | 時間覆蓋率 |
+|---|---:|---:|---:|---:|---:|
+| **A** | 1,409 | 614 | **97.23%** | **0.9725** | 90.46% |
+| B | 1,409 | 614 | 97.07% | 0.9709 | 90.46% |
+| C | 1,242 | 521 | 96.93% | 0.9697 | 76.76% |
+| D | 1,242 | 521 | 97.12% | 0.9715 | 76.76% |
+| E | 1,129 | 483 | 96.27% | 0.9618 | 71.16% |
+| F | 1,242 | 521 | 96.93% | 0.9696 | 76.76% |
+| G | 5,046 | 2,092 | 96.80% | 0.9685 | 77.05% |
+
+```mermaid
+xychart-beta
+    title "各方法的測試時間覆蓋率"
+    x-axis [A, B, C, D, E, F, G]
+    y-axis "覆蓋率 (%)" 0 --> 100
+    bar [90.46, 90.46, 76.76, 76.76, 71.16, 76.76, 77.05]
+```
+
+G 每隔 0.3 秒切一次，視窗會重疊。測試視窗變多，並不代表錄製時間變長。程式以「測試視窗數 × 步長 ÷ 測試秒數」估算覆蓋率，上限為 100%。
+
+#### 方法 A 的混淆矩陣
+
+讀法是先選真實姿態所在的列，再往右看模型預測。粗體是判對的視窗數。
+
+| 真實姿態 | 預測朝下 | 預測朝上 | 預測其他 | 合計 |
+|---|---:|---:|---:|---:|
+| 朝下 | **202** | 0 | 4 | 206 |
+| 朝上 | 0 | **197** | 2 | 199 |
+| 其他 | 9 | 2 | **198** | 209 |
+
+17 次錯判中，有 11 次是把「其他」判成朝下或朝上。這正是第 7 節要檢查信心和連續次數的原因。矩陣只記錄單一視窗的分類結果，無法直接換算成燈泡誤切換次數。
+
+本次使用 Python 3.12.10、NumPy 2.5.5、pandas 3.1.2、scikit-learn 1.10.0。矩陣取自 `train.py` 合併全部資料重訓之前。測試段也用於選法，且和訓練段來自相同手機，換裝置時仍需另外驗證。
+
 ---
 
 <a id="step-7"></a>
@@ -421,6 +474,22 @@ python replay.py rawdata1_2.csv                                  # 重播「其�
 python replay.py sim\scenario.csv --model sim\svm_model.joblib   # 模擬情境（含正確答案，會算正確比例）
 python replay.py rawdata1_2.csv --k 3 --conf 0.7                 # 試不同的防誤觸參數
 ```
+
+<a id="checks"></a>
+
+### 離線檢查：連續判斷如何擋下誤觸？
+
+假設起始燈滅，每次間隔 1 秒，模型信心均為 0.90。依照 `SA.py` 預設值，會得到以下結果。
+
+| 順序 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| 輸入 | 朝上 | 朝上 | 朝上 | 其他 | 朝下 | 朝下 |
+| 亮度 | 0 | 100 | 100 | 100 | 100 | 0 |
+| 是否切換 | 否 | 是 | 否 | 否 | 否 | 是 |
+
+第 3 次已經亮著，不重複切換。第 4 次遇到「其他」，會中斷連續判斷，所以第 5 次朝下仍保持亮著。
+
+本次在本機以固定的模型輸出和視窗輸入測試 `RealtimeFlip.add()`，8 項皆通過。涵蓋上表的開關順序、傾斜中斷、0.59 低信心、0.60 邊界、0.3 秒間隔、視窗資料不足、加速度正負號和 3 秒緩衝區。這些檢查只驗證控制邏輯。要檢查實際模型請使用上方的重播指令，要確認網路和燈泡連線請回到[第 4 節](#step-4)。
 
 ---
 
